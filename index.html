@@ -131,6 +131,16 @@ footer .muted-link{color:var(--muted);font-size:13px;font-weight:600}
 .ocard .top{display:flex;justify-content:space-between;align-items:center}
 .status{background:var(--goldsoft);color:var(--golddark);font-weight:900;font-size:12px;border-radius:999px;padding:4px 11px}
 .ocard .meta{color:var(--muted);font-size:13.5px;margin-top:5px;line-height:1.55}
+/* order edit */
+.editnote{background:var(--goldsoft);border:1.5px solid var(--gold);border-radius:14px;padding:13px 15px;font-weight:700;line-height:1.6;margin:12px 0}
+.locknote{background:var(--plumsoft,#F3E8F5);border-radius:14px;padding:13px 15px;font-weight:700;line-height:1.6;margin:12px 0}
+.billbanner{background:linear-gradient(135deg,#4A1D52,#6D2E7A);color:#fff;border:2px solid var(--gold);border-radius:16px;padding:14px 16px;margin:0 0 12px;line-height:1.55}.billbanner b{color:var(--gold)}
+.editedbadge{display:inline-block;background:var(--goldsoft);color:var(--golddark);border:1px solid var(--gold);font-weight:900;font-size:12px;border-radius:999px;padding:3px 10px;margin-top:6px}
+.editsearch{margin:10px 0}
+.erow{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #F0E4D8;border-radius:14px;padding:9px 11px;margin-bottom:8px}
+.erow img{width:48px;height:48px;object-fit:cover;border-radius:10px}
+.erow .grow{flex:1}.erow small{color:var(--muted)}
+.cutbtn{background:none;border:0;color:#B3261E;font-size:20px;cursor:pointer;padding:6px}
 /* rider page */
 .riderhero{background:linear-gradient(135deg,var(--plumdark),var(--plum) 60%,var(--plummid));color:#fff;text-align:center;padding:30px 20px 26px;border-bottom:2.5px solid var(--gold)}
 .riderhero .ric{font-size:54px}
@@ -434,7 +444,7 @@ function openCheckout(){
   const panel = document.getElementById('panel'); panel.dataset.view = 'checkout';
   panel.innerHTML = `<h2>Order ki tafseel</h2>
     <label>Apna naam *</label><input id="f_name" placeholder="Misal: Ahmed Ali">
-    <label>Mobile number *</label><input id="f_mobile" inputmode="tel" placeholder="03XX-XXXXXXX">
+    <label>Mobile / WhatsApp number *</label><input id="f_mobile" inputmode="tel" placeholder="03XX-XXXXXXX"><small style="color:#7A6A80;display:block;margin-top:4px">Isi number par WhatsApp par bill bheja jayega</small>
     <label>Ghar ka pata *</label><textarea id="f_address" rows="2" placeholder="Mohalla, gali, mashhoor jagah"></textarea>
     <label>Area *</label><select id="f_area"><option>Harappa</option><option>Harappa Station</option></select>
     <label>Note (agar kuch khaas ho)</label><input id="f_note" placeholder="Misal: shaam ko lana">
@@ -448,14 +458,16 @@ function buildPayload(o){
   const S=v=>({stringValue:v}), I=v=>({integerValue:String(v)});
   const sub=o.items.reduce((a,i)=>a+i.price*i.qty,0);
   const values=o.items.map(i=>({mapValue:{fields:{
-    name:S(i.name), urdu:S(i.urdu), unit:S(i.unit),
+    productId:S(i.productId||''), name:S(i.name), urdu:S(i.urdu), unit:S(i.unit),
     qty:I(i.qty), price:I(i.price), lineTotal:I(i.price*i.qty)}}}));
   return {fields:{
     orderNo:S(o.number), customerName:S(o.name), mobile:S(o.mobile),
     address:S(o.address), area:S(o.area), note:S(o.note||''),
     status:S('new'), riderId:S(''), riderName:S(''),
     subtotal:I(sub), deliveryFee:I(100), total:I(sub+100),
-    createdAt:{timestampValue:new Date().toISOString()},
+    createdAt:{timestampValue:o.createdAt||new Date().toISOString()},
+    edited:{booleanValue:!!o.edited},
+    updatedAt:{timestampValue:new Date().toISOString()},
     items:{arrayValue:{values:values}}
   }};
 }
@@ -472,21 +484,24 @@ async function placeOrder(){
   btn.disabled=true; btn.textContent='Order ja raha hai...';
   const number='CR-'+(Date.now()%100000);
   const items=Object.entries(cart).map(([id,q])=>{const p=byId[id];
-    return {name:p.name,urdu:p.urdu,unit:p.unit,qty:q,price:p.price};});
+    return {productId:id,name:p.name,urdu:p.urdu,unit:p.unit,qty:q,price:p.price};});
   try{
     const res=await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/orders`,
       {method:'POST',headers:{'Content-Type':'application/json'},
        body:JSON.stringify(buildPayload({number,name,mobile,address,area,note,items}))});
     if(!res.ok) throw new Error(res.status);
+    let docId=''; try{ const d=await res.json(); docId=(d.name||'').split('/').pop(); }catch(e){}
     const total=subtotal()+100;
-    saveMyOrder({number,name,mobile,address,area,note,items,total,subtotal:subtotal(),date:new Date().toISOString()});
+    saveMyOrder({number,docId,status:'new',edited:false,name,mobile,address,area,note,items,total,subtotal:subtotal(),deliveryFee:100,date:new Date().toISOString()});
     cart={}; saveCart(); render();
     const panel=document.getElementById('panel'); panel.dataset.view='success';
     panel.innerHTML=`<div class="ok"><div class="tick">✅</div>
       <h2>Shukriya! Order mil gaya hai</h2>
       <p>Order number: <b>${number}</b><br>Kul: <b>${rs(total)}</b> (Cash on Delivery)</p>
       <p>Hum jald rabta karke order confirm karein ge.<br>Apna order neeche <b>Mere Orders</b> mein dekh sakte hain.</p>
-      <button class="big" onclick="closeSheet();goTab('orders')">Mere Orders dekhein</button>
+      <div class="editnote">⏰ Koi cheez yaad aa gayi? Rider ke uthane tak aap cheezein add/cut kar sakte hain.</div>
+      <button class="big" onclick="closeSheet();goTab('orders');orderDetail(0)">Cheezein Add / Cut Karein</button>
+      <button class="ghost" onclick="closeSheet();goTab('orders')">Mere Orders dekhein</button>
       <button class="ghost" onclick="closeSheet()">Theek hai</button></div>`;
   }catch(e){
     btn.disabled=false; btn.textContent='Dobara try karein';
@@ -502,7 +517,48 @@ function saveMyOrder(o){
   const list = myOrders(); list.unshift(o);
   localStorage.setItem('crate_myorders', JSON.stringify(list.slice(0,30)));
 }
+function statusLabel(st){
+  if(st==='accepted') return 'Rider ne order utha liya hai, aa raha hai';
+  if(st==='delivered') return 'Deliver ho gaya hai';
+  return 'Order mil gaya hai, tayyar ho raha hai';
+}
+async function fetchLatestOrder(o){
+  try{
+    const res=await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents:runQuery`,
+      {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({structuredQuery:{
+        from:[{collectionId:'orders'}],
+        where:{fieldFilter:{field:{fieldPath:'orderNo'},op:'EQUAL',value:{stringValue:o.number}}},
+        limit:1}})});
+    if(!res.ok) return null;
+    const rows=await res.json();
+    const doc=(rows.find(r=>r.document)||{}).document;
+    if(!doc) return null;
+    const f=doc.fields||{}, S=k=>(f[k]&&f[k].stringValue)||'', I=k=>+((f[k]&&(f[k].integerValue||f[k].doubleValue))||0);
+    const items=(((f.items||{}).arrayValue||{}).values||[]).map(v=>{
+      const m=(v.mapValue||{}).fields||{};
+      const ms=k=>(m[k]&&m[k].stringValue)||'', mi=k=>+((m[k]&&(m[k].integerValue||m[k].doubleValue))||0);
+      return {productId:ms('productId'),name:ms('name'),urdu:ms('urdu'),unit:ms('unit'),qty:mi('qty'),price:mi('price')};
+    });
+    const sub=items.reduce((a,i)=>a+i.price*i.qty,0);
+    const delivery=I('deliveryFee')||100;
+    return {...o, docId:(doc.name||'').split('/').pop(), status:S('status')||'new',
+      riderName:S('riderName'), edited:!!(f.edited&&f.edited.booleanValue),
+      editedByOwner:!!(f.editedByOwner&&f.editedByOwner.booleanValue),
+      updatedAt:(f.updatedAt&&f.updatedAt.timestampValue)||'',
+      items, subtotal:sub, deliveryFee:delivery, total:items.length?sub+delivery:0};
+  }catch(e){ return null; }
+}
+async function syncMyOrders(){
+  const list=myOrders(); let changed=false;
+  for(let i=0;i<list.length;i++){
+    const latest=await fetchLatestOrder(list[i]);
+    if(latest && JSON.stringify(latest)!==JSON.stringify(list[i])){ list[i]=latest; changed=true; }
+  }
+  if(changed){ localStorage.setItem('crate_myorders',JSON.stringify(list)); renderOrders(); }
+}
+let _syncing=false;
 function renderOrders(){
+  if(!_syncing){ _syncing=true; syncMyOrders().finally(()=>_syncing=false); }
   const list = myOrders(), el = document.getElementById('orderslist');
   if(!list.length){
     el.innerHTML = `<div class="empty"><div class="big-ic">🧾</div>
@@ -510,28 +566,170 @@ function renderOrders(){
       <button class="showall" onclick="goTab('home')">Shopping karein</button></div>`;
     return;
   }
-  el.innerHTML = list.map((o,i)=>{
+  const upd=list.find(o=>o.editedByOwner);
+  const banner=upd?`<div class="billbanner">🔔 <b>Aap ka bill update ho gaya hai</b><br>
+    Order ${esc(upd.number)} ka naya total <b>${rs(upd.total)}</b> hai.<br>
+    Cheezein: ${esc(upd.items.map(x=>x.name+' x'+x.qty).join(', '))}<br>
+    <small>Website par popup notification nahi aata, is liye ye khabar yahan dikhayi ja rahi hai. Order khol kar poora bill dekhein.</small></div>`:'';
+  el.innerHTML = banner + list.map((o,i)=>{
     const d = new Date(o.date);
     const when = isNaN(d) ? '' : d.toLocaleDateString('en-PK',{day:'numeric',month:'short'}) + ' • ' + d.toLocaleTimeString('en-PK',{hour:'numeric',minute:'2-digit'});
     const n = o.items.reduce((a,x)=>a+x.qty,0);
     return `<div class="ocard" onclick="orderDetail(${i})">
-      <div class="top"><b>Order ${esc(o.number)}</b><span class="status">Order mil gaya</span></div>
-      <div class="meta">${when} • ${esc(o.area)}<br>${n} item${n===1?'':'s'} • Kul <b>${rs(o.total)}</b> (Cash on Delivery)</div></div>`;
+      <div class="top"><b>Order ${esc(o.number)}</b><span class="status">${esc(statusLabel(o.status))}</span></div>
+      <div class="meta">${when} • ${esc(o.area)}<br>${n} item${n===1?'':'s'} • Kul <b>${rs(o.total)}</b> (Cash on Delivery)
+      ${o.edited?'<br><span class="editedbadge">✏️ Customer ne tabdeeli ki hai</span>':''}${o.editedByOwner?'<br><span class="editedbadge">🔔 Bill update ho gaya hai — naya total '+rs(o.total)+'</span>':''}</div></div>`;
   }).join('');
 }
 function orderDetail(i){
   const o = myOrders()[i]; if(!o) return;
   const panel = document.getElementById('panel'); panel.dataset.view='order';
   const rows = o.items.map(x=>`<div class="row"><span>${esc(x.name)} ${esc(x.urdu)} <small>(${esc(x.unit)})</small><br><small>${x.qty} × ${rs(x.price)}</small></span><b>${rs(x.price*x.qty)}</b></div>`).join('');
-  panel.innerHTML = `<h2>Order ${esc(o.number)}</h2>
+  panel.innerHTML = `${o.editedByOwner?`<div class="billbanner">🔔 <b>Aap ka bill update ho gaya hai</b><br>
+    Naya total <b>${rs(o.total)}</b>. Cheezein: ${esc(o.items.map(x=>x.name+' x'+x.qty).join(', '))}</div>`:''}
+    <h2>Order ${esc(o.number)}</h2>
     <p style="line-height:1.65;margin-top:0"><b>${esc(o.name)}</b><br>${esc(o.mobile)}<br>${esc(o.address)}, ${esc(o.area)}${o.note?`<br>Note: ${esc(o.note)}`:''}</p>
     ${rows}
     <div class="row"><span>Subtotal</span><b>${rs(o.subtotal)}</b></div>
     <div class="row"><span>Delivery</span><b>Rs 100</b></div>
     <div class="row" style="font-size:19px"><span><b>Kul (Total)</b></span><b>${rs(o.total)}</b></div>
     <p>Cash on Delivery — paisay cheezein milne par dein.</p>
-    <button class="big" onclick="closeSheet()">Theek hai</button>`;
+    ${(!o.status||o.status==='new')
+      ? `<div class="editnote">⏰ Koi cheez yaad aa gayi? Rider ke uthane tak aap cheezein add/cut kar sakte hain.</div>
+         <button class="big" onclick="editOrder(${i})">Cheezein Add / Cut Karein</button>`
+      : `<div class="locknote">🔒 Rider ne order utha liya hai, ab tabdeeli nahi ho sakti. Kuch add/cut karna hai to call karein.</div>`}
+    <button class="ghost" onclick="closeSheet()">Theek hai</button>`;
   document.getElementById('sheet').style.display='block';
+  // Taza status check: rider utha chuka ho to button band ho jayega.
+  fetchLatestOrder(o).then(latest=>{
+    if(!latest) return;
+    const changed=JSON.stringify(latest)!==JSON.stringify(o);
+    if(!changed) return;
+    const list=myOrders(); if(list[i]){ list[i]=latest;
+      localStorage.setItem('crate_myorders',JSON.stringify(list)); }
+    if(document.getElementById('panel').dataset.view==='order') orderDetail(i);
+  });
+}
+
+/* ---------- order add/cut (rider ke uthane tak) ---------- */
+let editState=null;
+function matchProduct(item){
+  if(item.productId && byId[item.productId]) return byId[item.productId];
+  return DATA.prods.find(p=>p.name===item.name && p.unit===item.unit) || null;
+}
+function editOrder(i){
+  const o=myOrders()[i]; if(!o) return;
+  editState={index:i, items:{}};
+  o.items.forEach(it=>{
+    const p=matchProduct(it);
+    const key=p?p.id:(it.name+'|'+it.unit);
+    const prev=editState.items[key];
+    editState.items[key]={productId:p?p.id:(it.productId||''),name:it.name,urdu:it.urdu,
+      unit:it.unit,qty:(prev?prev.qty:0)+it.qty,price:it.price};
+  });
+  renderEditOrder('');
+}
+function editSubtotal(){ return Object.values(editState.items).reduce((a,x)=>a+x.price*x.qty,0); }
+function editQty(key,d){
+  const it=editState.items[key]; if(!it) return;
+  const p=it.productId?byId[it.productId]:null;
+  let q=it.qty+d;
+  if(d>0 && p){
+    if(p.available===false||p.stock===0){ alert('Ye cheez khatam ho gayi hai.'); return; }
+    if(p.stock!=null) q=Math.min(q,p.stock);
+  }
+  if(q<=0) delete editState.items[key]; else it.qty=q;
+  renderEditOrder(document.getElementById('editq')?document.getElementById('editq').value:'');
+}
+function editAdd(id){
+  const p=byId[id]; if(!p) return;
+  if(p.available===false||p.stock===0){ alert('Ye cheez khatam ho gayi hai.'); return; }
+  const prev=editState.items[id];
+  let q=(prev?prev.qty:0)+1;
+  if(p.stock!=null && q>p.stock){ alert('Is cheez ki itni hi miqdaar bachi hai.'); return; }
+  editState.items[id]=prev?{...prev,qty:q}
+    :{productId:id,name:p.name,urdu:p.urdu,unit:p.unit,qty:1,price:p.price};
+  renderEditOrder(document.getElementById('editq')?document.getElementById('editq').value:'');
+}
+function renderEditOrder(q){
+  const o=myOrders()[editState.index]; if(!o) return;
+  const panel=document.getElementById('panel'); panel.dataset.view='editorder';
+  const delivery=o.deliveryFee!=null?o.deliveryFee:100;
+  const rows=Object.entries(editState.items).map(([key,x])=>{
+    const p=x.productId?byId[x.productId]:null;
+    const canAdd=!p||((p.available!==false&&p.stock!==0)&&(p.stock==null||x.qty<p.stock));
+    return `<div class="erow">${p?`<img src="${p.img}" alt="">`:''}
+      <span class="grow"><b>${esc(x.name)} ${esc(x.urdu)}</b><br><small>${esc(x.unit)} • ${rs(x.price)} • Kul ${rs(x.price*x.qty)}</small></span>
+      <span class="qty"><button onclick="editQty('${esc(key)}',-1)">−</button><b>${x.qty}</b><button ${canAdd?'':'disabled'} onclick="editQty('${esc(key)}',1)">+</button></span>
+      <button class="cutbtn" title="Ye cheez cut karein" onclick="editQty('${esc(key)}',-9999)">🗑</button></div>`;
+  }).join('') || '<p><b>Order khali ho gaya hai.</b> Neeche se kam az kam ek cheez add karein.</p>';
+  const query=(q||'').trim().toLowerCase();
+  const results=(query?DATA.prods.filter(p=>(p.name+' '+p.kw+' '+p.unit).toLowerCase().includes(query))
+                      :DATA.prods.slice(0,30));
+  const addRows=results.map(p=>{
+    const sold=p.available===false||p.stock===0;
+    const inOrder=editState.items[p.id];
+    return `<div class="erow"><img loading="lazy" src="${p.img}" alt="">
+      <span class="grow"><b>${esc(p.name)} ${esc(p.urdu)}</b><br><small>${esc(p.unit)} • ${sold?'SOLD OUT — Khatam ho gaya hai':rs(p.price)}</small></span>
+      ${inOrder?`<span class="qty"><button onclick="editQty('${p.id}',-1)">−</button><b>${inOrder.qty}</b><button ${sold?'disabled':''} onclick="editAdd('${p.id}')">+</button></span>`
+               :`<button class="add" ${sold?'disabled':''} onclick="editAdd('${p.id}')">${sold?'Khatam':'Add +'}</button>`}
+      </div>`;
+  }).join('') || '<p>Kuch nahi mila. Doosra naam likh kar dekhein.</p>';
+  const sub=editSubtotal();
+  panel.innerHTML=`<h2>Order ${esc(o.number)} — Add / Cut</h2>
+    <div class="editnote">Rider ke uthane tak aap cheezein add/cut kar sakte hain. Save karte hi naya total ban jayega, delivery wohi rahe gi.</div>
+    <h3>Aap ke order ki cheezein</h3>${rows}
+    <h3>Aur cheez add karein</h3>
+    <input class="editsearch" id="editq" placeholder="Search karein: doodh, atta, tamatar..." value="${esc(q||'')}" oninput="renderEditOrder(this.value)">
+    ${addRows}
+    <div class="row"><span>Cheezein</span><b>${rs(sub)}</b></div>
+    <div class="row"><span>Delivery (wohi)</span><b>${rs(delivery)}</b></div>
+    <div class="row" style="font-size:19px"><span><b>Naya Kul Total</b></span><b>${rs(Object.keys(editState.items).length?sub+delivery:0)}</b></div>
+    <p class="err" id="edit_err"></p>
+    <button class="big" id="edit_btn" ${Object.keys(editState.items).length?'':'disabled'} onclick="saveEditOrder()">Tabdeeli Save Karein</button>
+    <button class="ghost" onclick="orderDetail(${editState.index})">Wapas order par</button>`;
+  document.getElementById('sheet').style.display='block';
+  const input=document.getElementById('editq');
+  if(q){ input.focus(); input.setSelectionRange(input.value.length,input.value.length); }
+}
+async function saveEditOrder(){
+  const i=editState.index, o=myOrders()[i]; if(!o) return;
+  const btn=document.getElementById('edit_btn'), err=document.getElementById('edit_err');
+  const items=Object.values(editState.items);
+  if(!items.length){ err.textContent='Order khali nahi ho sakta. Kam az kam ek cheez rakhein.'; return; }
+  btn.disabled=true; btn.textContent='Save ho raha hai...';
+  try{
+    const latest=await fetchLatestOrder(o);
+    if(!latest) throw new Error('check');
+    if(latest.status!=='new'){
+      const list=myOrders(); list[i]=latest;
+      localStorage.setItem('crate_myorders',JSON.stringify(list));
+      alert('Rider ne order utha liya hai, ab tabdeeli nahi ho sakti. Kuch add/cut karna hai to call karein.');
+      orderDetail(i); return;
+    }
+    const delivery=latest.deliveryFee!=null?latest.deliveryFee:100;
+    const updated={...latest, items, edited:true, deliveryFee:delivery,
+      subtotal:items.reduce((a,x)=>a+x.price*x.qty,0)};
+    updated.total=updated.subtotal+delivery;
+    const mask=['items','subtotal','total','deliveryFee','edited','updatedAt']
+      .map(m=>'updateMask.fieldPaths='+m).join('&');
+    const payload=buildPayload({number:updated.number,name:updated.name,mobile:updated.mobile,
+      address:updated.address,area:updated.area,note:updated.note,items,edited:true,
+      createdAt:latest.date?new Date(latest.date).toISOString():undefined});
+    // Delivery wohi rakhein jo order par thi (owner ne cut ki ho to wohi).
+    payload.fields.deliveryFee={integerValue:String(delivery)};
+    payload.fields.total={integerValue:String(updated.total)};
+    const res=await fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents/orders/${latest.docId}?${mask}`,
+      {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!res.ok) throw new Error(res.status);
+    const list=myOrders(); list[i]=updated;
+    localStorage.setItem('crate_myorders',JSON.stringify(list));
+    alert('Tabdeeli save ho gayi hai. Naya total '+rs(updated.total)+' hai.');
+    orderDetail(i);
+  }catch(e){
+    btn.disabled=false; btn.textContent='Tabdeeli Save Karein';
+    err.textContent='Tabdeeli save nahi hui. Internet check karke dobara try karein.';
+  }
 }
 
 /* ---------- terms (app wale) ---------- */
@@ -556,7 +754,20 @@ fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(defaul
   .then(r=>r.ok?r.json():null).then(d=>{
     if(!d||!d.documents) return;
     d.documents.forEach(doc=>{
-      const id=(doc.name||'').split('/').pop(), f=doc.fields||{}, p=byId[id];
+      const id=(doc.name||'').split('/').pop(), f=doc.fields||{};
+      let p=byId[id];
+      // Owner ki add ki hui nayi cheez: catalog mein shamil kar dein.
+      if(!p && f.custom && f.custom.booleanValue){
+        const S=k=>(f[k]&&f[k].stringValue)||'';
+        const price0=+(f.price&&(f.price.integerValue||f.price.doubleValue)||0);
+        if(!S('name')||!(price0>0)) return;
+        const imgData=S('imageData');
+        p={id, name:S('name'), urdu:S('urdu'), unit:S('unit')||'1 pc',
+           price:price0, old:null, cat:S('cat')||'household',
+           kw:S('keywords')||S('name').toLowerCase(),
+           img:imgData?('data:image/jpeg;base64,'+imgData):byId['p1'].img};
+        DATA.prods.push(p); byId[id]=p;
+      }
       if(!p) return;
       const price=f.price&&(f.price.integerValue||f.price.doubleValue);
       if(price>0) p.price=+price;
@@ -566,7 +777,7 @@ fetch(`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(defaul
       const st=f.stock&&(f.stock.integerValue||f.stock.doubleValue);
       if(st!=null) p.stock=+st;
     });
-    render();
+    renderCats(); render();
   }).catch(()=>{});
 
 if(WHATSAPP_NUMBER){
